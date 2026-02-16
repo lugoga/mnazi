@@ -1,0 +1,1278 @@
+---
+title: "Untitled"
+format: html
+---
+
+
+```{r}
+require(sf)
+require(tidyverse)
+require(terra)
+require(leaflet)
+library(patchwork)
+
+```
+
+
+```{r}
+cfmas = st_read('cfmas.gpkg')
+mpas = st_read('mpa.gpkg')
+wells = st_read('oil_gas_wells.gpkg') |> st_transform(4326)  |> st_make_valid()
+blocks = st_read('oil_gas_blocks.gpkg') |> st_transform(4326) |> st_make_valid()
+landing_sites = st_read('landing_sites.gpkg') |> 
+  st_transform(4326) |> st_make_valid()
+
+mangroves = st_read('mangroves.gpkg') |> 
+  st_transform(4326) |> st_make_valid()
+
+```
+
+
+```{r}
+#| eval: false
+#| 
+benthic <- st_read('allen/Benthic-Map/benthic.geojson')
+
+sf_use_s2(FALSE)
+
+benthic_fast <- benthic |> 
+ group_by(class) |> 
+ summarise(geometry = st_union(geometry)) |> 
+ st_simplify(dTolerance = 0.0001, preserveTopology = TRUE) 
+
+#  benthic_fast |> st_write('allen/Benthic-Map/benthic_fast.gpkg', append = FALSE)
+
+sf_use_s2(TRUE)
+```
+
+```{r}
+benthic <- st_read('allen/Benthic-Map/benthic_fast.gpkg')
+
+```
+
+## Stats
+
+```{r}
+stats = read_csv('allen/stats/statistics.csv')
+```
+
+
+```{r}
+stats |> 
+    glimpse()
+```
+
+
+
+```{r}
+
+
+stats <- read_csv('allen/stats/statistics.csv', show_col_types = FALSE)
+
+# Separate benthic and geomorphic data
+benthic_stats <- stats |> filter(class_type == "benthic")
+geomorphic_stats <- stats |> filter(class_type == "geomorphic")
+reef_extent <- stats |> filter(class_type == "reefextent")
+
+# Define color palettes similar to Allen Coral Atlas
+benthic_colors <- c(
+  "Coral/Algae" = "#d4a017",
+  "Seagrass" = "#8b9a46",
+  "Microalgal Mats" = "#7d9a6f",
+  "Rock" = "#b5651d",
+  "Rubble" = "#c4a35a",
+  "Sand" = "#e8daa0"
+)
+
+geomorphic_colors <- c(
+  "Reef Slope" = "#1a5276",
+  "Sheltered Reef Slope" = "#48c9b0",
+
+  "Reef Crest" = "#5b2c6f",
+  "Outer Reef Flat" = "#85c1e9",
+  "Inner Reef Flat" = "#aed6f1",
+  "Terrestrial Reef Flat" = "#d4e6f1",
+  "Plateau" = "#e67e22",
+  "Back Reef Slope" = "#a9cce3",
+  "Shallow Lagoon" = "#2980b9",
+  "Deep Lagoon" = "#1b4f72"
+)
+
+# Calculate totals for donut hole text
+benthic_total <- sum(benthic_stats$cover_sqkm)
+geomorphic_total <- sum(geomorphic_stats$cover_sqkm)
+
+stats
+
+```
+
+
+```{r}
+
+# Prepare data with better ordering
+benthic_stats <- benthic_stats |> 
+  mutate(class_name = fct_reorder(class_name, cover_sqkm, .desc = TRUE))
+
+geomorphic_stats <- geomorphic_stats |> 
+  mutate(class_name = fct_reorder(class_name, cover_sqkm, .desc = TRUE))
+
+# Professional donut chart function
+make_donut <- function(data, colors, title) {
+  total_area <- sum(data$cover_sqkm)
+  
+  data <- data |> 
+    arrange(desc(cover_sqkm)) |> 
+    mutate(
+      pct = cover_fraction * 100,
+      ymax = cumsum(cover_fraction),
+      ymin = lag(ymax, default = 0),
+      label_pos = (ymin + ymax) / 2
+    )
+  
+  ggplot(data, aes(ymax = ymax, ymin = ymin, xmax = 4, xmin = 2.5, fill = class_name)) +
+    geom_rect(color = "white", linewidth = 0.3) +
+    coord_polar(theta = "y") +
+    xlim(c(0, 4)) +
+    scale_fill_manual(values = colors) +
+    annotate("text", x = 0, y = 0, 
+             label = paste0(round(total_area, 1), "\nkm²"), 
+             size = 5, fontface = "bold", lineheight = 0.9) +
+    labs(title = title, fill = NULL) +
+    theme_void(base_size = 12) +
+    theme(
+      plot.title = element_text(face = "bold", size = 14, hjust = 0.5, margin = margin(b = 10)),
+      legend.position = "right",
+      legend.text = element_text(size = 10),
+      legend.key.size = unit(0.5, "cm"),
+      plot.margin = margin(10, 10, 10, 10)
+    )
+}
+
+# Create both donuts
+p1 <- make_donut(benthic_stats, benthic_colors, "Benthic Cover")
+p2 <- make_donut(geomorphic_stats, geomorphic_colors, "Geomorphic Zones")
+
+p1 + p2
+
+
+```
+
+
+
+
+```{r}
+
+# Horizontal bar chart function - Allen Atlas style
+make_bar_chart <- function(data, colors, title) {
+  data <- data |> 
+    mutate(
+      class_name = fct_reorder(class_name, cover_sqkm),
+      pct_label = paste0(round(cover_fraction * 100, 1), "%"),
+      area_label = paste0(round(cover_sqkm, 1), " km²")
+    )
+  
+  ggplot(data, aes(x = cover_sqkm, y = class_name, fill = class_name)) +
+    geom_col(width = 0.7, show.legend = FALSE) +
+    geom_text(aes(label = area_label), hjust = -0.1, size = 3.2, fontface = "bold") +
+    geom_text(aes(x = 0.5, label = pct_label), hjust = 0, size = 3, color = "white", fontface = "bold") +
+    scale_fill_manual(values = colors) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
+    labs(title = title, x = "Area (km²)", y = NULL) +
+    theme_minimal(base_size = 11) +
+    theme(
+      plot.title = element_text(face = "bold", size = 13, margin = margin(b = 15)),
+      axis.text.y = element_text(size = 10, face = "bold"),
+      axis.title.x = element_text(size = 10, margin = margin(t = 10)),
+      panel.grid.major.y = element_blank(),
+      panel.grid.minor = element_blank(),
+      plot.margin = margin(15, 20, 15, 10)
+    )
+}
+
+p3 <- make_bar_chart(benthic_stats, benthic_colors, "Benthic Cover")
+p4 <- make_bar_chart(geomorphic_stats, geomorphic_colors, "Geomorphic Zones")
+
+p3 + p4
+
+```
+
+
+## Scenario
+
+
+```{r}
+scenario = rast('scenario-Mtwara.tiff')
+
+scenario = scenario |> 
+  tidyterra::rename(sc = 1) |> 
+  tidyterra::filter(sc > 0) 
+  
+  # scenario |> terra::writeRaster('scenario-Mtwara_filtered.tiff')
+```
+
+
+```{r}
+benth_classes = benthic |> st_drop_geometry() |> distinct(class) |> pull(class)
+```
+
+
+```{r}
+ benthic_colors <- c(
+    "Coral/Algae" = "#ff6161", "Seagrass" = "#668438",
+    "Microalgal Mats" = "#9bcc4f", "Rock" = "#b19c3a",
+    "Rubble" = "#e0d05e", "Sand" = "#ffffbe"
+  )
+
+  pal_benth <- colorFactor(palette = benthic_colors, domain = benthic$class)
+
+
+map1 = leaflet() |> 
+  setView(lng = 40.26, lat = -10.28, zoom = 12) |> 
+  addTiles(group = "OpenStreetMap") |> 
+  addProviderTiles("CartoDB.Voyager", group = "Carto Voyager") |> 
+  addProviderTiles("Esri.WorldImagery", group = "Satellite")|> 
+  addRasterImage(x = scenario, colors = colorQuantile("Spectral", domain = values(scenario, na.rm = TRUE), n = 10), group = "Scenario", opacity = 1.0) |> 
+  addPolygons(data = cfmas,group = 'CFMAs', fill = FALSE, stroke = TRUE, color = 'green', weight = 1.5, smoothFactor = 0.5) |> 
+  addPolygons(data = mpas,group = 'MPAs', fill = FALSE, stroke = TRUE, color = 'blue', weight = 1.5, smoothFactor = 0.5) |> 
+  addPolygons(
+    data = blocks, group = 'Blocks', fill = FALSE, stroke = TRUE, color = '#e41a1c', weight = 1.5, smoothFactor = 0.5,
+    highlightOptions = highlightOptions(weight = 3, color = "#a50f15", bringToFront = FALSE),
+    label = "Oil & Gas Block", popup = "Oil & Gas Block"
+  ) |> 
+  addCircleMarkers(
+    data = wells, group = 'Wells', 
+    label = ~WELLNAME, 
+    labelOptions = labelOptions(textsize = "12px", direction = "auto", style = list("font-weight" = "bold", padding = "3px 8px")),
+    popup = ~paste0("<strong>Well:</strong> ", WELLNAME),
+    radius = 4, color = 'black', stroke = FALSE, fillOpacity = 0.8
+  ) |> 
+  addCircleMarkers(
+    data = landing_sites, group = 'Landing Sites', 
+    radius = 4, color = 'steelblue', stroke = FALSE, fillOpacity = 0.8,  
+    popup = ~paste0(
+      "<strong style='font-size:14px; color:#2980b9;'>Fishing Landing Site</strong><br/>",
+      "<strong>Name:</strong> ", Name, "<br/>",
+      "<strong>Type:</strong> Artisanal Fishing<br/>",
+      "<strong>Coordinates:</strong> ", round(st_coordinates(landing_sites)[,1], 4), "°E, ", 
+      round(st_coordinates(landing_sites)[,2], 4), "°S"
+    ),
+    label = ~Name,
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+  ) |> 
+  addPolygons(data = benthic |> filter(class == benth_classes[1]),group = benth_classes[1], fillColor = unname(benthic_colors[as.character(benth_classes[1])]), stroke = FALSE, fillOpacity = 1, smoothFactor = 0.5) |> 
+  addPolygons(data = benthic |> filter(class == benth_classes[2]),group = benth_classes[2], fillColor = unname(benthic_colors[as.character(benth_classes[2])]), stroke = FALSE, fillOpacity = 1, smoothFactor = 0.5)  |> 
+  addPolygons(data = benthic |> filter(class == benth_classes[3]),group = benth_classes[3], fillColor = unname(benthic_colors[as.character(benth_classes[3])]), stroke = FALSE, fillOpacity = 1, smoothFactor = 0.5)  |> 
+  addPolygons(data = benthic |> filter(class == benth_classes[4]),group = benth_classes[4], fillColor = unname(benthic_colors[as.character(benth_classes[4])]), stroke = FALSE, fillOpacity = 1, smoothFactor = 0.5)  |> 
+  addPolygons(data = benthic |> filter(class == benth_classes[5]),group = benth_classes[5], fillColor = unname(benthic_colors[as.character(benth_classes[5])]), stroke = FALSE, fillOpacity = 1, smoothFactor = 0.5)  |> 
+  addPolygons(data = benthic |> filter(class == benth_classes[6]),group = benth_classes[6], fillColor = unname(benthic_colors[as.character(benth_classes[6])]), stroke = FALSE, fillOpacity = 1, smoothFactor = 0.5)   |> 
+  addPolygons(data = mangroves,group = 'Mangroves', fillColor ='#0e8208', stroke = FALSE, fillOpacity = 1, smoothFactor = 0.5)   |>
+  # addLegend(pal = pal_benth, values = benthic$class, title = "Benthic Class", 
+    #  position = "bottomright", opacity = 1) |>
+  addLayersControl(
+    baseGroups = c("OpenStreetMap", "Carto Voyager", 'Satellite'),
+    overlayGroups = c("Scenario", 'CFMAs', 'MPAs', 'Blocks', 'Wells',  'Landing Sites' , benth_classes[1], benth_classes[2], benth_classes[3], benth_classes[4], benth_classes[5], benth_classes[6],'Mangroves'),
+    options = layersControlOptions(collapsed = FALSE)
+  ) |> hideGroup( 'Scenario')  |>  
+  # Add scale bar
+  addScaleBar(position = "bottomleft", options = scaleBarOptions(imperial = FALSE)) |>  
+  # Add mini map for context
+  addMiniMap(
+    tiles = providers$Esri.WorldGrayCanvas,
+    toggleDisplay = TRUE,
+    minimized = TRUE,
+    position = "bottomleft"
+  )
+map1
+  # map1 |> htmlwidgets::saveWidget('map1.html', selfcontained = TRUE)
+```
+
+
+## Refined
+
+
+```{r}
+# Load required library
+
+# Enhanced color palette
+benthic_colors <- c(
+  "Coral/Algae" = "#ff6161", 
+  "Seagrass" = "#668438",
+  "Microalgal Mats" = "#9bcc4f", 
+  "Rock" = "#b19c3a",
+  "Rubble" = "#e0d05e", 
+  "Sand" = "#ffffbe"
+)
+
+pal_benth <- colorFactor(palette = benthic_colors, domain = benthic$class)
+
+# Improved function to safely validate and fix geometries
+fix_geometry <- function(spatial_data) {
+  if (is.null(spatial_data) || nrow(spatial_data) == 0) {
+    return(spatial_data)
+  }
+  
+  # Check and fix invalid geometries
+  if (any(!st_is_valid(spatial_data))) {
+    message("Fixing invalid geometries...")
+    spatial_data <- st_make_valid(spatial_data)
+  }
+  
+  # Convert any GEOMETRYCOLLECTION to appropriate geometry type
+  geom_types <- st_geometry_type(spatial_data)
+  
+  if (any(geom_types == "GEOMETRYCOLLECTION")) {
+    message("Converting geometry collections...")
+    spatial_data <- st_collection_extract(spatial_data, type = "POLYGON")
+  }
+  
+  # Remove any remaining invalid or empty geometries
+  spatial_data <- spatial_data[!st_is_empty(spatial_data), ]
+  
+  return(spatial_data)
+}
+
+# Fix geometries for all spatial layers
+cfmas_clean <- fix_geometry(cfmas)
+mpas_clean <- fix_geometry(mpas)
+blocks_clean <- fix_geometry(blocks)
+benthic_clean <- fix_geometry(benthic)
+
+# Create the enhanced map
+ map2 =leaflet() |> 
+  setView(lng = 40.26, lat = -10.28, zoom = 12) |> 
+  
+  # Base maps
+  addTiles(group = "OpenStreetMap") |> 
+  addProviderTiles("CartoDB.Voyager", group = "Carto Voyager") |> 
+  addProviderTiles("Esri.WorldImagery", group = "Satellite") |>
+  
+  # Scenario layer with improved styling
+  addRasterImage(
+    x = scenario, 
+    colors = colorQuantile("Spectral", domain = values(scenario, na.rm = TRUE), n = 10), 
+    group = "Scenario", 
+    opacity = 0.7
+  ) |> 
+  
+  # CFMAs with popups
+  addPolygons(
+    data = cfmas_clean,
+    group = 'CFMAs', 
+    fill = FALSE, 
+    stroke = TRUE, 
+    color = '#2ecc71', 
+    weight = 2.5,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = '#27ae60',
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<strong style='font-size:14px;'>Community Fisheries Management Area</strong><br/>",
+      "<strong>Type:</strong> CFMA<br/>",
+      "<em>Community-managed fishing zone</em>"
+    ),
+    label = "CFMA - Community Fisheries Management Area",
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # MPAs with enhanced styling
+  addPolygons(
+    data = mpas_clean,
+    group = 'MPAs', 
+    fill = TRUE,
+    fillColor = '#3498db',
+    fillOpacity = 0.15,
+    stroke = TRUE, 
+    color = '#2980b9', 
+    weight = 2.5,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = '#1f618d',
+      fillOpacity = 0.3,
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<strong style='font-size:14px; color:#2980b9;'>Marine Protected Area</strong><br/>",
+      "<strong>Status:</strong> Protected<br/>",
+      "<em>Fishing restrictions apply</em>"
+    ),
+    label = "MPA - Marine Protected Area",
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Oil & Gas Blocks
+  addPolygons(
+    data = blocks_clean, 
+    group = 'Oil & Gas Blocks', 
+    fill = TRUE,
+    fillColor = '#e74c3c',
+    fillOpacity = 0.1,
+    stroke = TRUE, 
+    color = '#c0392b', 
+    weight = 2,
+    dashArray = "5, 5",
+    opacity = 0.8,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 3,
+      color = '#922b21',
+      fillOpacity = 0.25,
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<strong style='font-size:14px; color:#c0392b;'>Oil & Gas Block</strong><br/>",
+      "<strong>Type:</strong> Exploration/Production Zone<br/>",
+      "<strong>Activity:</strong> Industrial development<br/>",
+      "<em style='color:#666;'>Energy resource extraction area</em>"
+    ),
+    label = "Oil & Gas Block",
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Wells with enhanced markers
+  addCircleMarkers(
+    data = wells, 
+    group = 'Wells', 
+     
+    color = '#34495e', 
+    fillColor = '#f39c12',
+    weight = 2,
+    stroke = TRUE, 
+    fillOpacity = 0.9,
+    popup = ~paste0(
+      "<strong style='font-size:14px; color:#34495e;'>Well Site</strong><br/>",
+      "<strong>Name:</strong> ", WELLNAME, "<br/>",
+      "<strong>Type:</strong> Oil/Gas Well<br/>",
+      "<strong>Coordinates:</strong><br/>", 
+      "Longitude: ", round(st_coordinates(wells)[,1], 4), "°E<br/>", 
+      "Latitude: ", round(st_coordinates(wells)[,2], 4), "°S",
+      "</div>"
+    ),
+    label = ~paste("🛢️ Well:", WELLNAME),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Landing Sites with enhanced markers
+  addCircleMarkers(
+    data = landing_sites, 
+    group = 'Landing Sites', 
+     
+    color = '#2c3e50', 
+    fillColor = '#3498db',
+    weight = 2,
+    stroke = TRUE, 
+    fillOpacity = 0.9,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2980b9;'>⚓ Fishing Landing Site</h4>",
+      "<strong>Name:</strong> ", Name, "<br/>",
+      "<strong>Type:</strong> Artisanal Fishing<br/>",
+      "<strong>Activity:</strong> Fish landing & processing<br/>",
+      "<strong>Coordinates:</strong><br/>", 
+      "Longitude: ", round(st_coordinates(landing_sites)[,1], 4), "°E<br/>", 
+      "Latitude: ", round(st_coordinates(landing_sites)[,2], 4), "°S",
+      "</div>"
+    ),
+    label = ~paste("⚓ Landing Site:", Name),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Benthic habitat layers with enhanced popups
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[1]),
+    group = benth_classes[1], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[1])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[1])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[1], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[2]),
+    group = benth_classes[2], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[2])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[2])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[2], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[3]),
+    group = benth_classes[3], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[3])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[3])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[3], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[4]),
+    group = benth_classes[4], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[4])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[4])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[4], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[5]),
+    group = benth_classes[5], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[5])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[5])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[5], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[6]),
+    group = benth_classes[6], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[6])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[6])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[6], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |>
+  addPolygons(data = mangroves,group = 'Mangroves', fillColor ='#0e8208', stroke = FALSE, fillOpacity = .9, smoothFactor = 0.5)   |>
+  
+  # # Enhanced legend for benthic habitats
+  # addLegend(
+  #   pal = pal_benth, 
+  #   values = benthic_clean$class, 
+  #   title = "<strong>Benthic Habitats</strong>", 
+  #   position = "bottomright", 
+  #   opacity = 0.9,
+  #   labFormat = labelFormat(prefix = "")
+  # ) |>
+  
+  # # Add a custom legend for management zones
+  # addLegend(
+  #   position = "topright",
+  #   colors = c('#2ecc71', '#2980b9', '#c0392b'),
+  #   labels = c('CFMAs', 'MPAs', 'Oil & Gas Blocks'),
+  #   title = "<strong>Management Zones</strong>",
+  #   opacity = 0.9
+  # ) |>
+  
+  # Layer controls
+  addLayersControl(
+    baseGroups = c("Carto Voyager", "OpenStreetMap", "Satellite"),
+    overlayGroups = c(
+      "Scenario", 
+      'CFMAs', 
+      'MPAs', 
+      'Oil & Gas Blocks', 
+      'Wells',  
+      'Landing Sites',
+      benth_classes[1], 
+      benth_classes[2], 
+      benth_classes[3], 
+      benth_classes[4], 
+      benth_classes[5], 
+      benth_classes[6],
+      'Mangroves'
+    ),
+    options = layersControlOptions(collapsed = FALSE)
+  ) |> 
+  
+  # Hide some layers by default for cleaner initial view
+  hideGroup(c(
+      "Scenario", 
+      'CFMAs', 
+      'MPAs', 
+      'Oil & Gas Blocks')
+      ) |>
+  
+  # Add scale bar
+  addScaleBar(position = "bottomleft", options = scaleBarOptions(imperial = FALSE)) |>
+  
+  # Add mini map for context
+  addMiniMap(
+    tiles = providers$Esri.WorldGrayCanvas,
+    toggleDisplay = TRUE,
+    minimized = TRUE,
+    position = "bottomleft"
+  )
+
+  map2
+  # map2 |> htmlwidgets::saveWidget('map2.html', selfcontained = TRUE)
+
+```
+
+
+## FUrther refined
+
+```{r}
+# Load required libraries
+library(sf)
+library(leaflet)
+library(leaflet.extras)
+
+# Enhanced color palette
+benthic_colors <- c(
+  "Coral/Algae" = "#ff6161", 
+  "Seagrass" = "#668438",
+  "Microalgal Mats" = "#9bcc4f", 
+  "Rock" = "#b19c3a",
+  "Rubble" = "#e0d05e", 
+  "Sand" = "#ffffbe"
+)
+
+pal_benth <- colorFactor(palette = benthic_colors, domain = benthic$class) 
+
+# Improved function to safely validate and fix geometries
+fix_geometry <- function(spatial_data) {
+  if (is.null(spatial_data) || nrow(spatial_data) == 0) {
+    return(spatial_data)
+  }
+  
+  # Check and fix invalid geometries
+  if (any(!st_is_valid(spatial_data))) {
+    message("Fixing invalid geometries...")
+    spatial_data <- st_make_valid(spatial_data)
+  }
+  
+  # Convert any GEOMETRYCOLLECTION to appropriate geometry type
+  geom_types <- st_geometry_type(spatial_data)
+  
+  if (any(geom_types == "GEOMETRYCOLLECTION")) {
+    message("Converting geometry collections...")
+    spatial_data <- st_collection_extract(spatial_data, type = "POLYGON")
+  }
+  
+  # Remove any remaining invalid or empty geometries
+  spatial_data <- spatial_data[!st_is_empty(spatial_data), ]
+  
+  return(spatial_data)
+}
+
+# Fix geometries for all spatial layers
+cfmas_clean <- fix_geometry(cfmas)
+mpas_clean <- fix_geometry(mpas)
+blocks_clean <- fix_geometry(blocks)
+benthic_clean <- fix_geometry(benthic)
+
+# Create the enhanced interactive map
+map3 = leaflet() |> 
+  setView(lng = 40.26, lat = -10.28, zoom = 12) |> 
+
+  # Base maps
+  addTiles(group = "OpenStreetMap") |> 
+  addProviderTiles("CartoDB.Voyager", group = "Carto Voyager") |> 
+  addProviderTiles("Esri.WorldImagery", group = "Satellite") |>
+  addProviderTiles("OpenTopoMap", group = "Topographic") |>
+  
+  # Scenario layer with improved styling
+  addRasterImage(
+    x = scenario, 
+    colors = colorQuantile("Spectral", domain = values(scenario, na.rm = TRUE), n = 10, na.color = NA, reverse = TRUE), 
+    group = "Scenario", 
+    opacity = 0.7
+  ) |> 
+  
+  # CFMAs with popups
+  addPolygons(
+    data = cfmas, #cfmas_clean
+    group = 'CFMAs', 
+    # fill = FALSE, 
+    stroke = TRUE, 
+    color = '#2ecc71',  fillColor = '#2ecc71', fillOpacity = 0.6,
+    weight = 2.5,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = '#27ae60',
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2ecc71;'>🏞️ Community Fisheries Management Area</h4>",
+      "<strong>Type:</strong> CFMA<br/>",
+      "<strong>Management:</strong> Community-based<br/>",
+      "<em style='color:#666;'>Community-managed fishing zone</em>",
+      "</div>"
+    ),
+    label = ~paste("CFMA - Community Fisheries Management Area"),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # MPAs with enhanced styling
+  addPolygons(
+    data = mpas_clean,
+    group = 'MPAs', 
+    fill = TRUE,
+    fillColor = '#3498db',
+    fillOpacity = 0.15,
+    stroke = TRUE, 
+    color = '#2980b9', 
+    weight = 2.5,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = '#1f618d',
+      fillOpacity = 0.3,
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2980b9;'>🛡️ Marine Protected Area</h4>",
+      "<strong>Status:</strong> <span style='color:#27ae60;'>Protected</span><br/>",
+      "<strong>Restrictions:</strong> Limited fishing activities<br/>",
+      "<em style='color:#666;'>Conservation priority zone</em>",
+      "</div>"
+    ),
+    label = ~paste("MPA - Marine Protected Area"),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Oil & Gas Blocks
+  addPolygons(
+    data = blocks_clean, 
+    group = 'Oil & Gas Blocks', 
+    fill = TRUE,
+    fillColor = '#e74c3c',
+    fillOpacity = 0.1,
+    stroke = TRUE, 
+    color = '#c0392b', 
+    weight = 2,
+    dashArray = "5, 5",
+    opacity = 0.8,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 3,
+      color = '#922b21',
+      fillOpacity = 0.25,
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#c0392b;'>⛽ Oil & Gas Block</h4>",
+      "<strong>Type:</strong> Exploration/Production Zone<br/>",
+      "<strong>Activity:</strong> Industrial development<br/>",
+      "<em style='color:#666;'>Energy resource extraction area</em>",
+      "</div>"
+    ),
+    label = ~paste("Oil & Gas Block"),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Wells with enhanced markers
+  addCircleMarkers(
+    data = wells, 
+    group = 'Wells', 
+     
+    color = '#34495e', 
+    fillColor = '#f39c12',
+    weight = 2,
+    stroke = TRUE, 
+    fillOpacity = 0.9,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#34495e;'>🛢️ Well Site</h4>",
+      "<strong>Name:</strong> ", WELLNAME, "<br/>",
+      "<strong>Type:</strong> Oil/Gas Well<br/>",
+      "<strong>Coordinates:</strong><br/>", 
+      "Longitude: ", round(st_coordinates(wells)[,1], 4), "°E<br/>", 
+      "Latitude: ", round(st_coordinates(wells)[,2], 4), "°S",
+      "</div>"
+    ),
+    label = ~paste("🛢️ Well:", WELLNAME),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Landing Sites with enhanced markers
+  addCircleMarkers(
+    data = landing_sites, 
+    group = 'Landing Sites', 
+     
+    color = '#2c3e50', 
+    fillColor = '#3498db',
+    weight = 2,
+    stroke = TRUE, 
+    fillOpacity = 0.9,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2980b9;'>⚓ Fishing Landing Site</h4>",
+      "<strong>Name:</strong> ", Name, "<br/>",
+      "<strong>Type:</strong> Artisanal Fishing<br/>",
+      "<strong>Activity:</strong> Fish landing & processing<br/>",
+      "<strong>Coordinates:</strong><br/>", 
+      "Longitude: ", round(st_coordinates(landing_sites)[,1], 4), "°E<br/>", 
+      "Latitude: ", round(st_coordinates(landing_sites)[,2], 4), "°S",
+      "</div>"
+    ),
+    label = ~paste("⚓ Landing Site:", Name),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Benthic habitat layers with enhanced popups
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[1]),
+    group = benth_classes[1], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[1])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[1])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[1], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[2]),
+    group = benth_classes[2], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[2])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[2])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[2], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[3]),
+    group = benth_classes[3], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[3])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[3])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[3], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[4]),
+    group = benth_classes[4], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[4])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[4])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[4], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[5]),
+    group = benth_classes[5], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[5])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[5])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[5], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[6]),
+    group = benth_classes[6], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[6])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[6])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[6], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  )  |>
+  addPolygons(
+    data = mangroves,
+    group = "Mangroves",
+    fillColor = "#2d6a4f",
+    fillOpacity = 0.5,
+    stroke = TRUE,
+    color = "#1b4332",
+    weight = 2,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = "#40916c",
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2d6a4f;'>🌿 Mangrove</h4>",
+      "<strong>Class:</strong> ", CLASS, "<br/>",
+      "<strong>Area:</strong> ", format(round(AREA / 1e6, 2), big.mark = ","), " km²",
+      "</div>"
+    ),
+    label = ~paste("Mangrove -", CLASS),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  )|>
+  
+  # ========== INTERACTIVE TOOLS ==========
+  
+  # Add drawing toolbar for creating custom shapes
+  addDrawToolbar(
+    targetGroup = 'draw',
+    position = "topleft",
+    polylineOptions = drawPolylineOptions(
+      shapeOptions = drawShapeOptions(
+        color = '#ff0000',
+        weight = 3,
+        clickable = TRUE
+      )
+    ),
+    polygonOptions = drawPolygonOptions(
+      shapeOptions = drawShapeOptions(
+        fillColor = '#3498db',
+        fillOpacity = 0.3,
+        color = '#2980b9',
+        weight = 2,
+        clickable = TRUE
+      )
+    ),
+    rectangleOptions = drawRectangleOptions(
+      shapeOptions = drawShapeOptions(
+        fillColor = '#9b59b6',
+        fillOpacity = 0.3,
+        color = '#8e44ad',
+        weight = 2,
+        clickable = TRUE
+      )
+    ),
+    circleOptions = drawCircleOptions(
+      shapeOptions = drawShapeOptions(
+        fillColor = '#e74c3c',
+        fillOpacity = 0.3,
+        color = '#c0392b',
+        weight = 2,
+        clickable = TRUE
+      )
+    ),
+    markerOptions = drawMarkerOptions(),
+    circleMarkerOptions = drawCircleMarkerOptions(
+      
+      color = '#34495e',
+      fillColor = '#f39c12',
+      fillOpacity = 0.8,
+      weight = 2
+    ),
+    editOptions = editToolbarOptions(
+      selectedPathOptions = selectedPathOptions()
+    )
+  ) |>
+  
+  # Add measurement tool for distances and areas
+  addMeasure(
+    position = "topleft",
+    primaryLengthUnit = "kilometers",
+    primaryAreaUnit = "sqkilometers",
+    activeColor = "#e74c3c",
+    completedColor = "#27ae60",
+    localization = "en"
+  ) |>
+  
+  # Add search/geocoding functionality
+  addSearchOSM(
+    options = searchOptions(
+      position = "topright",
+      zoom = 14,
+      autoCollapse = TRUE,
+      hideMarkerOnCollapse = TRUE
+    )
+  ) |>
+  
+  # Add geolocation button (Find My Location)
+  addEasyButton(
+    easyButton(
+      icon = "fa-crosshairs fa-lg",
+      title = "Locate Me",
+      onClick = JS("function(btn, map){ map.locate({setView: true, maxZoom: 14}); }")
+    )
+  ) |>
+  
+  # Add fullscreen control
+  addFullscreenControl(
+    position = "topright",
+    pseudoFullscreen = FALSE
+  ) |>
+  
+  # Add reset view button
+  addEasyButton(
+    easyButton(
+      icon = "fa-home fa-lg",
+      title = "Reset View",
+      onClick = JS("function(btn, map){ map.setView([", -10.28, ",", 40.26, "], 12); }")
+    )
+  ) |>
+  
+  # Enhanced legend for benthic habitats
+  addLegend(
+    pal = pal_benth, 
+    values = benthic_clean$class, 
+    title = "<strong style='font-size:14px;'>Benthic Habitats</strong>", 
+    position = "bottomright", 
+    opacity = 0.95,
+    labFormat = labelFormat(prefix = "")
+  ) |>
+  
+  # Add a custom legend for management zones
+  addLegend(
+    position = "topright",
+    colors = c('#2ecc71', '#2980b9', '#c0392b'),
+    labels = c('CFMAs', 'MPAs', 'Oil & Gas Blocks'),
+    title = "<strong style='font-size:14px;'>Management Zones</strong>",
+    opacity = 0.95
+  ) |>
+  
+  # Layer controls with better organization
+  addLayersControl(
+    baseGroups = c("Carto Voyager", "Satellite", "OpenStreetMap", "Topographic"),
+    overlayGroups = c(
+      "Scenario",
+      'CFMAs', 
+      'MPAs', 
+      'Oil & Gas Blocks',
+      'Wells',  
+      'Landing Sites',
+      benth_classes[1], 
+      benth_classes[2], 
+      benth_classes[3], 
+      benth_classes[4], 
+      benth_classes[5], 
+      benth_classes[6],
+      'Mangroves'
+    ),
+    options = layersControlOptions(collapsed = FALSE)
+  ) |> 
+  
+  # Hide some layers by default for cleaner initial view
+  hideGroup(c('Scenario', 'CFMAs',  'MPAs', 'Oil & Gas Blocks',  'Wells',  'Landing Sites')) |>
+  
+  # Add scale bar with both metric and imperial
+  addScaleBar(
+    position = "bottomleft", 
+    options = scaleBarOptions(
+      maxWidth = 200,
+      metric = TRUE,
+      imperial = FALSE,
+      updateWhenIdle = TRUE
+    )
+  ) |>
+  
+  # Add mini map for context
+  addMiniMap(
+    tiles = providers$Esri.WorldGrayCanvas,
+    toggleDisplay = TRUE,
+    minimized = TRUE,
+    position = "bottomleft",
+    width = 150,
+    height = 150,
+    zoomLevelOffset = -5
+  ) |>
+  
+  # Add custom HTML control for coordinates display
+  htmlwidgets::onRender("
+    function(el, x) {
+      var map = this;
+      
+      // Create coordinate display div
+      var info = L.control({position: 'bottomright'});
+      
+      info.onAdd = function (map) {
+        this._div = L.DomUtil.create('div', 'coordinate-info');
+        this._div.style.padding = '6px 10px';
+        this._div.style.background = 'rgba(255,255,255,0.9)';
+        this._div.style.boxShadow = '0 0 15px rgba(0,0,0,0.2)';
+        this._div.style.borderRadius = '5px';
+        this._div.style.fontSize = '12px';
+        this._div.style.fontFamily = 'monospace';
+        this.update();
+        return this._div;
+      };
+      
+      info.update = function (lat, lng) {
+        this._div.innerHTML = '<b>Coordinates:</b><br/>' +
+          (lat && lng ? 
+            'Lat: ' + lat.toFixed(5) + '°<br/>Lng: ' + lng.toFixed(5) + '°' : 
+            'Hover over map');
+      };
+      
+      info.addTo(map);
+      
+      // Update on mouse move
+      map.on('mousemove', function(e) {
+        info.update(e.latlng.lat, e.latlng.lng);
+      });
+      
+      map.on('mouseout', function(e) {
+        info.update();
+      });
+    }
+  ")
+
+  map3
+    # map3 |> htmlwidgets::saveWidget('index.html', selfcontained = TRUE)
+
+
+```
+
+
+
+
+
