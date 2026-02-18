@@ -3,19 +3,33 @@ title: "Untitled"
 format: html
 ---
 
+## package
 
 ```{r}
 require(sf)
 require(tidyverse)
 require(terra)
 require(leaflet)
+library(leaflet.extras)
 library(patchwork)
 
 ```
 
 
+## Data
 ```{r}
 cfmas = st_read('cfmas.gpkg')
+seascape = st_read('mtwara_seascape_extent.gpkg')
+seascape = seascape  |> 
+  select(name)|> 
+  mutate(
+    area_m2 = st_area(geometry) |> as.numeric(), 
+    area_ha = area_m2/10000,
+    area_km2 = area_m2/1e6
+    )
+
+
+
 mpas = st_read('mpa.gpkg')
 wells = st_read('oil_gas_wells.gpkg') |> st_transform(4326)  |> st_make_valid()
 blocks = st_read('oil_gas_blocks.gpkg') |> st_transform(4326) |> st_make_valid()
@@ -25,6 +39,56 @@ landing_sites = st_read('landing_sites.gpkg') |>
 mangroves = st_read('mangroves.gpkg') |> 
   st_transform(4326) |> st_make_valid()
 
+reef_type = st_read('reef_wwf_swiofish.gpkg')
+wards = st_read('wards_mtwara_seascape.gpkg') |> 
+  select(region =  Region_Nam, district = District_N, ward = Ward_Name)
+
+```
+
+
+
+
+```{r}
+#| eval: false
+#| 
+seascape2 = st_read('mtwara_seascape_extent_refined.gpkg') |> 
+  select(district = NAME_2)
+
+seascape2 |> 
+  st_transform(32737) |> 
+  st_buffer(20) |> 
+  st_union() |> 
+  st_transform(4326) |> 
+  # mapview::mapview() |> 
+  st_write('mtwara_seascape_extent_refined_merged.gpkg')
+
+```
+
+
+```{r}
+
+seascape = st_read('mtwara_seascape_extent_refined_merged.gpkg')
+seascape = seascape  |> 
+  # select(name)|> 
+  mutate(
+    name = 'Mtwara Seascape',
+    area_m2 = st_area(geom) |> as.numeric(), 
+    area_ha = area_m2/10000,
+    area_km2 = area_m2/1e6
+    )
+```
+
+
+```{r}
+## Fish pattern
+
+dar_mtwara = st_read("f:/2024/HB_livelihood/HB_studies/dar_mtwara_gear_fishing_ground.gpkg", quiet = TRUE)
+
+
+labels <- sprintf(
+  "<strong>%s</strong><br/>Ground: %s",
+  dar_mtwara$gear, dar_mtwara$ground) %>%
+  lapply(htmltools::HTML)
 ```
 
 
@@ -693,10 +757,6 @@ benthic_clean <- fix_geometry(benthic)
 ## FUrther refined
 
 ```{r}
-# Load required libraries
-library(sf)
-library(leaflet)
-library(leaflet.extras)
 
 # Enhanced color palette
 benthic_colors <- c(
@@ -741,6 +801,9 @@ cfmas_clean <- fix_geometry(cfmas)
 mpas_clean <- fix_geometry(mpas)
 blocks_clean <- fix_geometry(blocks)
 benthic_clean <- fix_geometry(benthic)
+```
+
+```{r}
 
 # Create the enhanced interactive map
 map3 = leaflet() |> 
@@ -758,7 +821,87 @@ map3 = leaflet() |>
     colors = colorQuantile("Spectral", domain = values(scenario, na.rm = TRUE), n = 10, na.color = NA, reverse = TRUE), 
     group = "Scenario", 
     opacity = 0.7
-  ) |> 
+  )  |>
+    addPolygons(
+      data = wards, 
+      group = 'Wards', 
+      stroke = TRUE, 
+      weight = 1.5,
+      color = '#dbd8c6', 
+      fillColor = '#dbd8c6', 
+      fillOpacity = 0.4,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h3 style='margin:0 0 10px 0; color:#2980b9;'>", ward, "</h3>",    
+      # "<strong>Detail Information:</strong><br/>", 
+      "<strong>Region:</strong> ", region, "<br/>",
+      "<strong>District:</strong> ", district, "<br/>",
+      #  "<strong>Ward:</strong> ", ward, "<br/>",
+      # # "Area (m2): ", round(area_m2, 2) |> scales::comma(), "<br/>",  
+      # "Area (Ha): ", round(area_ha, 2) |> scales::comma(), "<br/>", 
+      # "Area (km2): ", round(area_km2, 2) |> scales::comma(), "<br/>",
+      "</div>"
+    ),
+    label = ~ward,
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+    )  |>
+    addPolygons(
+      data = seascape, 
+      group = 'Seascape', 
+      stroke = TRUE, 
+      color = '#107ef3ff', 
+      fillColor = '#107ef3ff', 
+      fillOpacity = 0.2,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h3 style='margin:0 0 10px 0; color:#2980b9;'>Mtwara Seascape</h3>",
+      # "<strong>Name:</strong> ", name, "<br/>",
+      "<strong>Arial Information:</strong><br/>", 
+      # "Area (m2): ", round(area_m2, 2) |> scales::comma(), "<br/>",  
+      "Area (Ha): ", round(area_ha, 2) |> scales::comma(), "<br/>", 
+      "Area (km2): ", round(area_km2, 2) |> scales::comma(), "<br/>",
+      "</div>"
+    ),
+    label = ~paste("Seascape:", name),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+    )  |>
+    addPolygons(
+      data = reef_type, 
+      group = 'Reef Type', 
+      stroke = TRUE, 
+      weight = 3,
+      color = '#c00000ff', 
+      fillColor = '#c00000ff', 
+      fillOpacity = 0.1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h3 style='margin:0 0 10px 0; color:#2980b9;'>Reef Types</h3>",
+      "<strong>Name:</strong> ", reef_name, "<br/>",
+     "<strong>Reef type:</strong> ", type, "<br/>",
+      # "<strong>Reef area Information:</strong><br/>", 
+      "Area (m2): ", round(area_m2, 2) |> scales::comma(), "<br/>",  
+      "Area (Acre): ", round(area_acre, 2) |> scales::comma(), "<br/>", 
+      "Area (km2): ", round(area_km2, 2) |> scales::comma(), "<br/>",
+      "</div>"
+    ),
+    label = ~reef_name,
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "18px",
+      direction = "auto"
+    )
+    )|> 
   
   # CFMAs with popups
   addPolygons(
@@ -783,7 +926,7 @@ map3 = leaflet() |>
       "<em style='color:#666;'>Community-managed fishing zone</em>",
       "</div>"
     ),
-    label = ~paste("CFMA - Community Fisheries Management Area"),
+    label = ~name,
     labelOptions = labelOptions(
       style = list("font-weight" = "normal", padding = "3px 8px"),
       textsize = "12px",
@@ -859,7 +1002,16 @@ map3 = leaflet() |>
       direction = "auto"
     )
   ) |> 
-  
+     ## Fishing Pattern
+  addPolygons(data = dar_mtwara |> filter(gear == "Jarife"), weight =2, label = ~ground, popup = ~labels, color =  "#1f78b4", group = "Jarife") |> 
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mshipi Wa Mkono" ), weight =2, label = ~ground, color =  "purple", group = "Mshipi Wa Mkono") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Madema"), weight =2, label = ~ground, color =  '#000000', group =  "Madema") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mchokoo"), weight =2, label = ~ground, color =   "#FF1493", group =  "Mchokoo") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Uzio"), weight =2, label = ~ground, color =  "#808000", group =  "Uzio") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mshipi Wa Kulambaza"), weight =2, label = ~ground, color = "#8B0000", group =  "Mshipi Wa Kulambaza") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mwani"), weight =2, label = ~ground, color = "#33FF57", group =  "Mwani") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Kuokota"), weight =2, label = ~ground, color =  "#8B008B", group =  "Kuokota") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Wavu Wa Kuchotea"), weight =2, label = ~ground, color = "#FFD700" , group =  "Wavu Wa Kuchotea") |>   
   # Wells with enhanced markers
   addCircleMarkers(
     data = wells, 
@@ -1130,7 +1282,7 @@ map3 = leaflet() |>
   # Add search/geocoding functionality
   addSearchOSM(
     options = searchOptions(
-      position = "topright",
+      position = "topleft",
       zoom = 14,
       autoCollapse = TRUE,
       hideMarkerOnCollapse = TRUE
@@ -1166,43 +1318,49 @@ map3 = leaflet() |>
     pal = pal_benth, 
     values = benthic_clean$class, 
     title = "<strong style='font-size:14px;'>Benthic Habitats</strong>", 
-    position = "bottomright", 
+    position = "bottomleft", 
     opacity = 0.95,
     labFormat = labelFormat(prefix = "")
   ) |>
   
   # Add a custom legend for management zones
-  addLegend(
-    position = "topright",
-    colors = c('#2ecc71', '#2980b9', '#c0392b'),
-    labels = c('CFMAs', 'MPAs', 'Oil & Gas Blocks'),
-    title = "<strong style='font-size:14px;'>Management Zones</strong>",
-    opacity = 0.95
-  ) |>
+  # addLegend(
+  #   position = "topright",
+  #   colors = c('#2ecc71', '#2980b9', '#c0392b'),
+  #   labels = c('CFMAs', 'MPAs', 'Oil & Gas Blocks'),
+  #   title = "<strong style='font-size:14px;'>Management Zones</strong>",
+  #   opacity = 0.95
+  # ) |>
   
   # Layer controls with better organization
   addLayersControl(
-    baseGroups = c("Carto Voyager", "Satellite", "OpenStreetMap", "Topographic"),
+    baseGroups = c(
+      "Carto Voyager", "Satellite", "OpenStreetMap", "Topographic"
+      ),
     overlayGroups = c(
-      "Scenario",
-      'CFMAs', 
-      'MPAs', 
-      'Oil & Gas Blocks',
-      'Wells',  
-      'Landing Sites',
-      benth_classes[1], 
-      benth_classes[2], 
-      benth_classes[3], 
-      benth_classes[4], 
-      benth_classes[5], 
-      benth_classes[6],
-      'Mangroves'
+      "<b>📁 ADMINISTRATIVE</b>",
+      "Seascape", "Wards",
+      "<b>🛡️ CONSERVATION</b>",
+      'CFMAs', 'MPAs',
+      "<b>🏭 INDUSTRIAL</b>",
+      'Oil & Gas Blocks', 'Wells',
+      "<b>🎣 FISHERIES</b>",
+      'Landing Sites', "Jarife", "Mshipi Wa Mkono", "Madema", 
+      "Mchokoo", "Uzio", "Mshipi Wa Kulambaza", "Mwani", 
+      "Kuokota", "Wavu Wa Kuchotea",
+      "<b>🌿 HABITATS</b>",
+      'Reef Type',
+      benth_classes[1], benth_classes[2], benth_classes[3], 
+      benth_classes[4], benth_classes[5], benth_classes[6], 'Mangroves',
+      "<b>📊 ANALYSIS</b>",
+      "Scenario"
     ),
-    options = layersControlOptions(collapsed = FALSE)
+    options = layersControlOptions(collapsed = FALSE, autoZIndex = TRUE)
   ) |> 
   
   # Hide some layers by default for cleaner initial view
-  hideGroup(c('Scenario', 'CFMAs',  'MPAs', 'Oil & Gas Blocks',  'Wells',  'Landing Sites')) |>
+  hideGroup(c('Scenario', 'Wards', "Seascape", 'CFMAs',  'MPAs', 'Oil & Gas Blocks',  'Wells',  'Landing Sites', 
+      "Jarife", "Mshipi Wa Mkono",  "Madema", "Mchokoo","Uzio", "Mshipi Wa Kulambaza", "Mwani", "Kuokota", "Wavu Wa Kuchotea")) |>
   
   # Add scale bar with both metric and imperial
   addScaleBar(
@@ -1276,3 +1434,682 @@ map3 = leaflet() |>
 
 
 
+## Further refined with toggle
+
+
+```{r}
+
+# Create the enhanced interactive map
+map4 = leaflet() |> 
+  setView(lng = 40.26, lat = -10.28, zoom = 12) |> 
+
+  # Base maps
+  addTiles(group = "OpenStreetMap") |> 
+  addProviderTiles("CartoDB.Voyager", group = "Carto Voyager") |> 
+  addProviderTiles("Esri.WorldImagery", group = "Satellite") |>
+  addProviderTiles("OpenTopoMap", group = "Topographic") |>
+  
+  # Scenario layer with improved styling
+  addRasterImage(
+    x = scenario, 
+    colors = colorQuantile("Spectral", domain = values(scenario, na.rm = TRUE), n = 10, na.color = NA, reverse = TRUE), 
+    group = "Scenario", 
+    opacity = 0.7
+  )  |>
+    addPolygons(
+      data = wards, 
+      group = 'Wards', 
+      stroke = TRUE, 
+      weight = 1.5,
+      color = '#dbd8c6', 
+      fillColor = '#dbd8c6', 
+      fillOpacity = 0.4,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h3 style='margin:0 0 10px 0; color:#2980b9;'>", ward, "</h3>",    
+      # "<strong>Detail Information:</strong><br/>", 
+      "<strong>Region:</strong> ", region, "<br/>",
+      "<strong>District:</strong> ", district, "<br/>",
+      #  "<strong>Ward:</strong> ", ward, "<br/>",
+      # # "Area (m2): ", round(area_m2, 2) |> scales::comma(), "<br/>",  
+      # "Area (Ha): ", round(area_ha, 2) |> scales::comma(), "<br/>", 
+      # "Area (km2): ", round(area_km2, 2) |> scales::comma(), "<br/>",
+      "</div>"
+    ),
+    label = ~ward,
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+    )  |>
+    addPolygons(
+      data = seascape, 
+      group = 'Seascape', 
+      stroke = TRUE, 
+      color = '#107ef3ff', 
+      fillColor = '#107ef3ff', 
+      fillOpacity = 0.2,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h3 style='margin:0 0 10px 0; color:#2980b9;'>Mtwara Seascape</h3>",
+      # "<strong>Name:</strong> ", name, "<br/>",
+      "<strong>Arial Information:</strong><br/>", 
+      # "Area (m2): ", round(area_m2, 2) |> scales::comma(), "<br/>",  
+      "Area (Ha): ", round(area_ha, 2) |> scales::comma(), "<br/>", 
+      "Area (km2): ", round(area_km2, 2) |> scales::comma(), "<br/>",
+      "</div>"
+    ),
+    label = ~paste("Seascape:", name),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+    )  |>
+    addPolygons(
+      data = reef_type, 
+      group = 'Reef Type', 
+      stroke = TRUE, 
+      weight = 3,
+      color = '#c00000ff', 
+      fillColor = '#c00000ff', 
+      fillOpacity = 0.1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h3 style='margin:0 0 10px 0; color:#2980b9;'>Reef Types</h3>",
+      "<strong>Name:</strong> ", reef_name, "<br/>",
+     "<strong>Reef type:</strong> ", type, "<br/>",
+      # "<strong>Reef area Information:</strong><br/>", 
+      "Area (m2): ", round(area_m2, 2) |> scales::comma(), "<br/>",  
+      "Area (Acre): ", round(area_acre, 2) |> scales::comma(), "<br/>", 
+      "Area (km2): ", round(area_km2, 2) |> scales::comma(), "<br/>",
+      "</div>"
+    ),
+    label = ~reef_name,
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "18px",
+      direction = "auto"
+    )
+    )|> 
+  
+  # CFMAs with popups
+  addPolygons(
+    data = cfmas, #cfmas_clean
+    group = 'CFMAs', 
+    # fill = FALSE, 
+    stroke = TRUE, 
+    color = '#2ecc71',  fillColor = '#2ecc71', fillOpacity = 0.6,
+    weight = 2.5,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = '#27ae60',
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2ecc71;'>🏞️ Community Fisheries Management Area</h4>",
+      "<strong>Type:</strong> CFMA<br/>",
+      "<strong>Management:</strong> Community-based<br/>",
+      "<em style='color:#666;'>Community-managed fishing zone</em>",
+      "</div>"
+    ),
+    label = ~name,
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # MPAs with enhanced styling
+  addPolygons(
+    data = mpas_clean,
+    group = 'MPAs', 
+    fill = TRUE,
+    fillColor = '#3498db',
+    fillOpacity = 0.15,
+    stroke = TRUE, 
+    color = '#2980b9', 
+    weight = 2.5,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = '#1f618d',
+      fillOpacity = 0.3,
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2980b9;'>🛡️ Marine Protected Area</h4>",
+      "<strong>Status:</strong> <span style='color:#27ae60;'>Protected</span><br/>",
+      "<strong>Restrictions:</strong> Limited fishing activities<br/>",
+      "<em style='color:#666;'>Conservation priority zone</em>",
+      "</div>"
+    ),
+    label = ~paste("MPA - Marine Protected Area"),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Oil & Gas Blocks
+  addPolygons(
+    data = blocks_clean, 
+    group = 'Oil & Gas Blocks', 
+    fill = TRUE,
+    fillColor = '#e74c3c',
+    fillOpacity = 0.1,
+    stroke = TRUE, 
+    color = '#c0392b', 
+    weight = 2,
+    dashArray = "5, 5",
+    opacity = 0.8,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 3,
+      color = '#922b21',
+      fillOpacity = 0.25,
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#c0392b;'>⛽ Oil & Gas Block</h4>",
+      "<strong>Type:</strong> Exploration/Production Zone<br/>",
+      "<strong>Activity:</strong> Industrial development<br/>",
+      "<em style='color:#666;'>Energy resource extraction area</em>",
+      "</div>"
+    ),
+    label = ~paste("Oil & Gas Block"),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  ) |> 
+     ## Fishing Pattern
+  addPolygons(data = dar_mtwara |> filter(gear == "Jarife"), weight =2, label = ~ground, popup = ~labels, color =  "#1f78b4", group = "Jarife") |> 
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mshipi Wa Mkono" ), weight =2, label = ~ground, color =  "purple", group = "Mshipi Wa Mkono") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Madema"), weight =2, label = ~ground, color =  '#000000', group =  "Madema") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mchokoo"), weight =2, label = ~ground, color =   "#FF1493", group =  "Mchokoo") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Uzio"), weight =2, label = ~ground, color =  "#808000", group =  "Uzio") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mshipi Wa Kulambaza"), weight =2, label = ~ground, color = "#8B0000", group =  "Mshipi Wa Kulambaza") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Mwani"), weight =2, label = ~ground, color = "#33FF57", group =  "Mwani") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Kuokota"), weight =2, label = ~ground, color =  "#8B008B", group =  "Kuokota") |>
+  addPolygons(data = dar_mtwara |> filter(gear ==  "Wavu Wa Kuchotea"), weight =2, label = ~ground, color = "#FFD700" , group =  "Wavu Wa Kuchotea") |>   
+  # Wells with enhanced markers
+  addCircleMarkers(
+    data = wells, 
+    group = 'Wells', 
+     
+    color = '#34495e', 
+    fillColor = '#f39c12',
+    weight = 2,
+    stroke = TRUE, 
+    fillOpacity = 0.9,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#34495e;'>🛢️ Well Site</h4>",
+      "<strong>Name:</strong> ", WELLNAME, "<br/>",
+      "<strong>Type:</strong> Oil/Gas Well<br/>",
+      "<strong>Coordinates:</strong><br/>", 
+      "Longitude: ", round(st_coordinates(wells)[,1], 4), "°E<br/>", 
+      "Latitude: ", round(st_coordinates(wells)[,2], 4), "°S",
+      "</div>"
+    ),
+    label = ~paste("🛢️ Well:", WELLNAME),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Landing Sites with enhanced markers
+  addCircleMarkers(
+    data = landing_sites, 
+    group = 'Landing Sites', 
+     
+    color = '#2c3e50', 
+    fillColor = '#3498db',
+    weight = 2,
+    stroke = TRUE, 
+    fillOpacity = 0.9,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2980b9;'>⚓ Fishing Landing Site</h4>",
+      "<strong>Name:</strong> ", Name, "<br/>",
+      "<strong>Type:</strong> Artisanal Fishing<br/>",
+      "<strong>Activity:</strong> Fish landing & processing<br/>",
+      "<strong>Coordinates:</strong><br/>", 
+      "Longitude: ", round(st_coordinates(landing_sites)[,1], 4), "°E<br/>", 
+      "Latitude: ", round(st_coordinates(landing_sites)[,2], 4), "°S",
+      "</div>"
+    ),
+    label = ~paste("⚓ Landing Site:", Name),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "bold", padding = "3px 8px", 
+                   "background-color" = "rgba(255,255,255,0.9)"),
+      textsize = "13px",
+      direction = "auto"
+    )
+  ) |> 
+  
+  # Benthic habitat layers with enhanced popups
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[1]),
+    group = benth_classes[1], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[1])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[1])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[1], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[2]),
+    group = benth_classes[2], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[2])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[2])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[2], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[3]),
+    group = benth_classes[3], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[3])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[3])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[3], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[4]),
+    group = benth_classes[4], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[4])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[4])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[4], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[5]),
+    group = benth_classes[5], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[5])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[5])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[5], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  ) |> 
+  addPolygons(
+    data = benthic_clean |> filter(class == benth_classes[6]),
+    group = benth_classes[6], 
+    fillColor = unname(benthic_colors[as.character(benth_classes[6])]), 
+    stroke = TRUE,
+    color = "#ffffff",
+    weight = 0.5,
+    opacity = 0.3,
+    fillOpacity = 1.0,
+    smoothFactor = 1,
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:", unname(benthic_colors[as.character(benth_classes[6])]), ";'>🌊 Benthic Habitat</h4>",
+      "<strong>Type:</strong> ", benth_classes[6], "<br/>",
+      "<em style='color:#666;'>Seafloor habitat classification</em>",
+      "</div>"
+    ),
+    highlightOptions = highlightOptions(weight = 2, fillOpacity = 0.9)
+  )  |>
+  addPolygons(
+    data = mangroves,
+    group = "Mangroves",
+    fillColor = "#2d6a4f",
+    fillOpacity = 0.5,
+    stroke = TRUE,
+    color = "#1b4332",
+    weight = 2,
+    opacity = 0.9,
+    smoothFactor = 0.5,
+    highlightOptions = highlightOptions(
+      weight = 4,
+      color = "#40916c",
+      bringToFront = TRUE
+    ),
+    popup = ~paste0(
+      "<div style='font-family: Arial, sans-serif;'>",
+      "<h4 style='margin:0 0 10px 0; color:#2d6a4f;'>🌿 Mangrove</h4>",
+      "<strong>Class:</strong> ", CLASS, "<br/>",
+      "<strong>Area:</strong> ", format(round(AREA / 1e6, 2), big.mark = ","), " km²",
+      "</div>"
+    ),
+    label = ~paste("Mangrove -", CLASS),
+    labelOptions = labelOptions(
+      style = list("font-weight" = "normal", padding = "3px 8px"),
+      textsize = "12px",
+      direction = "auto"
+    )
+  )|>
+  
+  # ========== INTERACTIVE TOOLS ==========
+  
+  # Add drawing toolbar for creating custom shapes
+  addDrawToolbar(
+    targetGroup = 'draw',
+    position = "topleft",
+    polylineOptions = drawPolylineOptions(
+      shapeOptions = drawShapeOptions(
+        color = '#ff0000',
+        weight = 3,
+        clickable = TRUE
+      )
+    ),
+    polygonOptions = drawPolygonOptions(
+      shapeOptions = drawShapeOptions(
+        fillColor = '#3498db',
+        fillOpacity = 0.3,
+        color = '#2980b9',
+        weight = 2,
+        clickable = TRUE
+      )
+    ),
+    rectangleOptions = drawRectangleOptions(
+      shapeOptions = drawShapeOptions(
+        fillColor = '#9b59b6',
+        fillOpacity = 0.3,
+        color = '#8e44ad',
+        weight = 2,
+        clickable = TRUE
+      )
+    ),
+    circleOptions = drawCircleOptions(
+      shapeOptions = drawShapeOptions(
+        fillColor = '#e74c3c',
+        fillOpacity = 0.3,
+        color = '#c0392b',
+        weight = 2,
+        clickable = TRUE
+      )
+    ),
+    markerOptions = drawMarkerOptions(),
+    circleMarkerOptions = drawCircleMarkerOptions(
+      
+      color = '#34495e',
+      fillColor = '#f39c12',
+      fillOpacity = 0.8,
+      weight = 2
+    ),
+    editOptions = editToolbarOptions(
+      selectedPathOptions = selectedPathOptions()
+    )
+  ) |>
+  
+  # Add measurement tool for distances and areas
+  addMeasure(
+    position = "topleft",
+    primaryLengthUnit = "kilometers",
+    primaryAreaUnit = "sqkilometers",
+    activeColor = "#e74c3c",
+    completedColor = "#27ae60",
+    localization = "en"
+  ) |>
+  
+  # Add search/geocoding functionality
+  addSearchOSM(
+    options = searchOptions(
+      position = "topleft",
+      zoom = 14,
+      autoCollapse = TRUE,
+      hideMarkerOnCollapse = TRUE
+    )
+  ) |>
+  
+  # Add geolocation button (Find My Location)
+  addEasyButton(
+    easyButton(
+      icon = "fa-crosshairs fa-lg",
+      title = "Locate Me",
+      onClick = JS("function(btn, map){ map.locate({setView: true, maxZoom: 14}); }")
+    )
+  ) |>
+  
+  # Add fullscreen control
+  addFullscreenControl(
+    position = "topright",
+    pseudoFullscreen = FALSE
+  ) |>
+  
+  # Add reset view button
+  addEasyButton(
+    easyButton(
+      icon = "fa-home fa-lg",
+      title = "Reset View",
+      onClick = JS("function(btn, map){ map.setView([", -10.28, ",", 40.26, "], 12); }")
+    )
+  ) |>
+  
+  # Enhanced legend for benthic habitats
+  addLegend(
+    pal = pal_benth, 
+    values = benthic_clean$class, 
+    title = "<strong style='font-size:14px;'>Benthic Habitats</strong>", 
+    position = "bottomleft", 
+    opacity = 0.95,
+    labFormat = labelFormat(prefix = "")
+  ) |>
+  
+  # Add a custom legend for management zones
+  # addLegend(
+  #   position = "topright",
+  #   colors = c('#2ecc71', '#2980b9', '#c0392b'),
+  #   labels = c('CFMAs', 'MPAs', 'Oil & Gas Blocks'),
+  #   title = "<strong style='font-size:14px;'>Management Zones</strong>",
+  #   opacity = 0.95
+  # ) |>
+  
+  # Layer controls with better organization
+  addLayersControl(
+    baseGroups = c(
+      "Carto Voyager", "Satellite", "OpenStreetMap", "Topographic"
+      ),
+    overlayGroups = c(
+      "Seascape", "Wards",
+      'CFMAs', 'MPAs',
+      'Oil & Gas Blocks', 'Wells',
+      'Landing Sites', "Jarife", "Mshipi Wa Mkono", "Madema", 
+      "Mchokoo", "Uzio", "Mshipi Wa Kulambaza", "Mwani", 
+      "Kuokota", "Wavu Wa Kuchotea",
+      'Reef Type',
+      benth_classes[1], benth_classes[2], benth_classes[3], 
+      benth_classes[4], benth_classes[5], benth_classes[6], 'Mangroves',
+      "Scenario"
+    ),
+    options = layersControlOptions(collapsed = FALSE, autoZIndex = TRUE)
+  ) |> 
+  
+  # Hide some layers by default for cleaner initial view
+  hideGroup(c('Scenario', 'Wards', "Seascape", 'CFMAs',  'MPAs', 'Oil & Gas Blocks',  'Wells',  'Landing Sites', 
+      "Jarife", "Mshipi Wa Mkono",  "Madema", "Mchokoo","Uzio", "Mshipi Wa Kulambaza", "Mwani", "Kuokota", "Wavu Wa Kuchotea")) |>
+  
+  # Add scale bar with both metric and imperial
+  addScaleBar(
+    position = "bottomleft", 
+    options = scaleBarOptions(
+      maxWidth = 200,
+      metric = TRUE,
+      imperial = FALSE,
+      updateWhenIdle = TRUE
+    )
+  ) |>
+  
+  # Add mini map for context
+  addMiniMap(
+    tiles = providers$Esri.WorldGrayCanvas,
+    toggleDisplay = TRUE,
+    minimized = TRUE,
+    position = "bottomleft",
+    width = 150,
+    height = 150,
+    zoomLevelOffset = -5
+  ) |>
+  
+  # Add custom HTML control for coordinates display
+  htmlwidgets::onRender("
+    function(el, x) {
+      var map = this;
+      
+      // Create coordinate display div
+      var info = L.control({position: 'bottomright'});
+      
+      info.onAdd = function (map) {
+        this._div = L.DomUtil.create('div', 'coordinate-info');
+        this._div.style.padding = '6px 10px';
+        this._div.style.background = 'rgba(255,255,255,0.9)';
+        this._div.style.boxShadow = '0 0 15px rgba(0,0,0,0.2)';
+        this._div.style.borderRadius = '5px';
+        this._div.style.fontSize = '12px';
+        this._div.style.fontFamily = 'monospace';
+        this.update();
+        return this._div;
+      };
+      
+      info.update = function (lat, lng) {
+        this._div.innerHTML = '<b>Coordinates:</b><br/>' +
+          (lat && lng ? 
+            'Lat: ' + lat.toFixed(5) + '°<br/>Lng: ' + lng.toFixed(5) + '°' : 
+            'Hover over map');
+      };
+      
+      info.addTo(map);
+      
+      // Update on mouse move
+      map.on('mousemove', function(e) {
+        info.update(e.latlng.lat, e.latlng.lng);
+      });
+      
+      map.on('mouseout', function(e) {
+        info.update();
+      });
+
+      // --- ENHANCED LAYER CONTROL ---
+      setTimeout(function() {
+        var layerControl = document.querySelector('.leaflet-control-layers-overlays');
+        if (!layerControl) return;
+
+        // 1. Add Toggle All Buttons
+        var toggleBox = document.createElement('div');
+        toggleBox.style.padding = '8px 12px';
+        toggleBox.style.borderBottom = '1px solid #eee';
+        toggleBox.style.marginBottom = '8px';
+        toggleBox.style.backgroundColor = '#f8f9fa';
+        toggleBox.style.textAlign = 'center';
+        toggleBox.innerHTML = 
+          '<button id=\"show-all-btn\" style=\"background:#fff; border:1px solid #ccc; border-radius:3px; font-size:11px; cursor:pointer; margin-right:5px; padding:2px 8px; color:#2c3e50;\">Show All</button>' +
+          '<button id=\"hide-all-btn\" style=\"background:#fff; border:1px solid #ccc; border-radius:3px; font-size:11px; cursor:pointer; padding:2px 8px; color:#2c3e50;\">Hide All</button>';
+        
+        layerControl.parentNode.insertBefore(toggleBox, layerControl);
+
+        var toggleLayers = function(check) {
+          var inputs = layerControl.getElementsByTagName('input');
+          for (var i = 0; i < inputs.length; i++) {
+            if (inputs[i].checked !== check) inputs[i].click();
+          }
+        };
+
+        document.getElementById('show-all-btn').onclick = function(e) { e.preventDefault(); e.stopPropagation(); toggleLayers(true); };
+        document.getElementById('hide-all-btn').onclick = function(e) { e.preventDefault(); e.stopPropagation(); toggleLayers(false); };
+
+        // 2. Insert Section Headers
+        function addHeader(text, icon, beforeLayerName) {
+          var labels = layerControl.getElementsByTagName('label');
+          for (var i = 0; i < labels.length; i++) {
+            if (labels[i].innerText.trim().includes(beforeLayerName)) {
+              var header = document.createElement('div');
+              header.innerHTML = '<div style=\"font-weight:bold; color:#2c3e50; margin:10px 0 5px 0; padding-bottom:3px; border-bottom:2px solid #3498db; font-size:12px; text-transform:uppercase;\">' + icon + ' ' + text + '</div>';
+              labels[i].parentNode.insertBefore(header, labels[i]);
+              break;
+            }
+          }
+        }
+
+        addHeader('Administrative', '📁', 'Seascape');
+        addHeader('Conservation', '🛡️', 'CFMAs');
+        addHeader('Industrial', '🏭', 'Oil & Gas Blocks');
+        addHeader('Fisheries', '🎣', 'Landing Sites');
+        addHeader('Habitats', '🌿', 'Reef Type');
+        addHeader('Analysis', '📊', 'Scenario');
+      }, 100);
+    }
+  ")
+
+  map4
+    # map4 |> htmlwidgets::saveWidget('index.html', selfcontained = TRUE)
+
+
+```
+
+
+## End
+
+```{r}
+
+```
